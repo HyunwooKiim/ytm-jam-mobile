@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "YAM Mobile",
+    "slug": "yam-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "yam-mobile",
+    "platforms": ["ios", "android", "web"],
+    "userInterfaceStyle": "automatic"
+  }
+}
+
