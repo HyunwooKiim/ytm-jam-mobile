@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
-  FlatList,
   PanResponder,
   Pressable,
   SafeAreaView,
@@ -21,6 +20,13 @@ import { SvgXml } from 'react-native-svg';
 const IFrame = 'iframe' as any;
 const YAM_RED = '#FF0023';
 const YAM_BG = '#020617';
+const GLASS_BG = 'rgba(9, 14, 27, 0.62)';
+const GLASS_PANEL = 'rgba(255, 255, 255, 0.075)';
+const GLASS_STROKE = 'rgba(255, 255, 255, 0.18)';
+const GLASS_STROKE_SOFT = 'rgba(255, 255, 255, 0.1)';
+const WEB_GLASS_BLUR = Platform.OS === 'web' ? ({ backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)' } as any) : {};
+const GOOGLE_PROFILE_NAME = 'Hyunwoo';
+const GOOGLE_PROFILE_ID = 'hyunwoo';
 
 const YAM_ICON_SVG = `
 <svg width="208" height="208" viewBox="0 0 208 208" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -38,72 +44,23 @@ type Participant = {
   joinedAt: string;
 };
 
-type QueueItem = {
-  trackId: string;
-  title: string;
-  artist: string;
-  durationSec: number;
-  thumbnail: string;
-  addedBy: string;
-  addedAt: string;
-};
-
 type RoomState = {
   roomId: string;
   roomName: string;
   hostId: string;
   participants: Participant[];
-  queue: QueueItem[];
-  history: QueueItem[];
-  currentTrack: QueueItem | null;
-  playback: {
-    playing: boolean;
-    positionSec: number;
-    updatedAt: number;
-  };
   version: number;
 };
 
-const SAMPLE_TRACKS: QueueItem[] = [
-  {
-    trackId: 'ytm-001',
-    title: 'Night Drive',
-    artist: 'YAM Session',
-    durationSec: 214,
-    thumbnail: 'ND',
-    addedBy: 'host',
-    addedAt: '2026-06-23T08:00:00.000Z',
-  },
-  {
-    trackId: 'ytm-002',
-    title: 'Blue Neon',
-    artist: 'Coffee Loop',
-    durationSec: 186,
-    thumbnail: 'BN',
-    addedBy: 'host',
-    addedAt: '2026-06-23T08:01:00.000Z',
-  },
-  {
-    trackId: 'ytm-003',
-    title: 'After Hours',
-    artist: 'Midnight Tape',
-    durationSec: 241,
-    thumbnail: 'AH',
-    addedBy: 'guest-01',
-    addedAt: '2026-06-23T08:02:00.000Z',
-  },
-];
-
 function createInitialRoom(): RoomState {
-  const [currentTrack, ...queue] = SAMPLE_TRACKS;
   return {
     roomId: 'public-room',
     roomName: 'YouTube Music Jam',
-    hostId: 'host',
+    hostId: GOOGLE_PROFILE_ID,
     participants: [
       {
-        userId: 'host',
-        name: 'Hyunwoo',
+        userId: GOOGLE_PROFILE_ID,
+        name: GOOGLE_PROFILE_NAME,
         role: 'HOST',
         connected: true,
         joinedAt: '2026-06-23T08:00:00.000Z',
@@ -123,28 +80,19 @@ function createInitialRoom(): RoomState {
         joinedAt: '2026-06-23T08:04:00.000Z',
       },
     ],
-    queue,
-    history: [],
-    currentTrack,
-    playback: {
-      playing: false,
-      positionSec: 32,
-      updatedAt: Date.now(),
-    },
     version: 1,
   };
 }
 
 function App() {
   const [room, setRoom] = useState<RoomState>(() => createInitialRoom());
-  const [role, setRole] = useState<Role>('HOST');
-  const [nickname, setNickname] = useState('Hyunwoo');
   const [roomIdDraft, setRoomIdDraft] = useState('public-room');
   const [roomNameDraft, setRoomNameDraft] = useState('YouTube Music Jam');
-  const [trackSeed, setTrackSeed] = useState(0);
   const [isCollapsed, setIsCollapsed] = useState(false);
-  const currentUserId = useMemo(() => normalizeId(nickname) || 'guest', [nickname]);
-  const { height: windowHeight } = useWindowDimensions();
+  const currentUserId = useMemo(() => GOOGLE_PROFILE_ID, []);
+  const isCurrentUserHost = room.hostId === currentUserId;
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const isWidePanel = windowWidth >= 760;
   const expandedHeight = useMemo(() => Math.min(Math.round(windowHeight * 0.68), 760), [windowHeight]);
   const collapsedHeight = 90;
   const sheetHeight = useRef(new Animated.Value(expandedHeight)).current;
@@ -177,6 +125,10 @@ function App() {
       setSheetTargetHeight((current) => Math.max(current, collapsedHeight));
     }
   }, [collapsedHeight, isCollapsed, sheetTargetHeight]);
+
+  useEffect(() => {
+    setRoomNameDraft(room.roomName);
+  }, [room.roomName]);
 
   const panResponder = useMemo(
     () =>
@@ -234,15 +186,10 @@ function App() {
     [collapsedHeight, expandedHeight, sheetHeight]
   );
 
-  const onlineCount = useMemo(
-    () => room.participants.filter((participant) => participant.connected).length,
+  const connectedParticipants = useMemo(
+    () => room.participants.filter((participant) => participant.connected),
     [room.participants]
   );
-
-  const remainingLabel = useMemo(() => {
-    if (!room.currentTrack) return '대기 중';
-    return `${formatTime(room.playback.positionSec)} / ${formatTime(room.currentTrack.durationSec)}`;
-  }, [room.currentTrack, room.playback.positionSec]);
 
   function updateRoom(mutator: (current: RoomState) => RoomState) {
     setRoom((current) => {
@@ -256,25 +203,29 @@ function App() {
 
   function joinRoom() {
     const nextRoomId = normalizeId(roomIdDraft) || 'public-room';
-    const nextRoomName = roomNameDraft.trim() || 'YouTube Music Jam';
-    const nextName = nickname.trim() || 'Guest';
+    const nextName = GOOGLE_PROFILE_NAME;
     const nextUserId = currentUserId;
 
     updateRoom((current) => {
-      const participantIndex = current.participants.findIndex((participant) => participant.userId === nextUserId);
+      const isNewLocalRoom = current.roomId !== nextRoomId;
+      const baseParticipants = isNewLocalRoom ? [] : current.participants;
+      const nextHostId = baseParticipants.length === 0 ? nextUserId : current.hostId;
+      const nextRole: Role = nextHostId === nextUserId ? 'HOST' : 'PARTICIPANT';
+      const nextRoomName = isNewLocalRoom ? roomNameDraft.trim() || 'YouTube Music Jam' : current.roomName;
+      const participantIndex = baseParticipants.findIndex((participant) => participant.userId === nextUserId);
       const nextParticipants =
         participantIndex >= 0
-          ? current.participants.map((participant) =>
+          ? baseParticipants.map((participant) =>
               participant.userId === nextUserId
-                ? { ...participant, name: nextName, role, connected: true, joinedAt: participant.joinedAt }
+                ? { ...participant, name: nextName, role: nextRole, connected: true, joinedAt: participant.joinedAt }
                 : participant
             )
           : [
-              ...current.participants,
+              ...baseParticipants,
               {
                 userId: nextUserId,
                 name: nextName,
-                role,
+                role: nextRole,
                 connected: true,
                 joinedAt: new Date().toISOString(),
               },
@@ -284,128 +235,19 @@ function App() {
         ...current,
         roomId: nextRoomId,
         roomName: nextRoomName,
-        hostId: role === 'HOST' ? nextUserId : current.hostId,
+        hostId: nextHostId,
         participants: nextParticipants,
       };
     });
   }
 
-  function togglePlay() {
-    if (!room.currentTrack) return;
+  function updateRoomName(nextName: string) {
+    setRoomNameDraft(nextName);
+    if (!isCurrentUserHost) return;
     updateRoom((current) => ({
       ...current,
-      playback: {
-        ...current.playback,
-        playing: !current.playback.playing,
-        updatedAt: Date.now(),
-      },
+      roomName: nextName.trim() || 'YouTube Music Jam',
     }));
-  }
-
-  function seekBy(delta: number) {
-    if (!room.currentTrack) return;
-    updateRoom((current) => {
-      const nextPosition = Math.max(0, Math.min(current.currentTrack?.durationSec ?? 0, current.playback.positionSec + delta));
-      return {
-        ...current,
-        playback: {
-          ...current.playback,
-          positionSec: nextPosition,
-          updatedAt: Date.now(),
-        },
-      };
-    });
-  }
-
-  function goNext() {
-    updateRoom((current) => {
-      if (!current.currentTrack) return current;
-      const nextQueue = [...current.queue];
-      const nextHistory = [...current.history, current.currentTrack];
-      const nextCurrent = nextQueue.shift() ?? null;
-
-      return {
-        ...current,
-        currentTrack: nextCurrent,
-        queue: nextQueue,
-        history: nextHistory,
-        playback: {
-          playing: Boolean(nextCurrent),
-          positionSec: 0,
-          updatedAt: Date.now(),
-        },
-      };
-    });
-  }
-
-  function goPrev() {
-    updateRoom((current) => {
-      const previous = current.history[current.history.length - 1];
-      if (!previous) return current;
-      const nextHistory = current.history.slice(0, -1);
-      const nextQueue = current.currentTrack ? [current.currentTrack, ...current.queue] : [...current.queue];
-      return {
-        ...current,
-        currentTrack: previous,
-        queue: nextQueue,
-        history: nextHistory,
-        playback: {
-          playing: true,
-          positionSec: 0,
-          updatedAt: Date.now(),
-        },
-      };
-    });
-  }
-
-  function addTrack() {
-    const template = SAMPLE_TRACKS[trackSeed % SAMPLE_TRACKS.length];
-    const nextTrack: QueueItem = {
-      ...template,
-      trackId: `${template.trackId}-${trackSeed + 1}`,
-      title: `${template.title} ${trackSeed + 1}`,
-      addedBy: role === 'HOST' ? 'host' : currentUserId,
-      addedAt: new Date().toISOString(),
-    };
-
-    setTrackSeed((current) => current + 1);
-
-    updateRoom((current) => {
-      if (!current.currentTrack) {
-        return {
-          ...current,
-          currentTrack: nextTrack,
-          playback: {
-            playing: true,
-            positionSec: 0,
-            updatedAt: Date.now(),
-          },
-        };
-      }
-
-      return {
-        ...current,
-        queue: [...current.queue, nextTrack],
-      };
-    });
-  }
-
-  function removeTrack(trackId: string) {
-    updateRoom((current) => ({
-      ...current,
-      queue: current.queue.filter((item) => item.trackId !== trackId),
-    }));
-  }
-
-  function moveTrack(fromIndex: number, direction: -1 | 1) {
-    updateRoom((current) => {
-      const nextQueue = [...current.queue];
-      const targetIndex = fromIndex + direction;
-      if (targetIndex < 0 || targetIndex >= nextQueue.length) return current;
-      const [item] = nextQueue.splice(fromIndex, 1);
-      nextQueue.splice(targetIndex, 0, item);
-      return { ...current, queue: nextQueue };
-    });
   }
 
   function expandSheet() {
@@ -459,11 +301,14 @@ function App() {
 
           <View style={styles.topGlass} pointerEvents="none">
             <View style={styles.topPill}>
-              <Text style={styles.topPillText}>YouTube Music 위에 Jam 오버레이</Text>
+              <SvgXml xml={YAM_ICON_SVG} width={24} height={24} />
+              <Text style={styles.topPillText}>{room.roomName}</Text>
+              <View style={styles.liveDot} />
             </View>
           </View>
 
           <Animated.View style={[styles.bottomSheet, { height: sheetHeight }]} pointerEvents="box-none">
+            <View style={styles.sheetChrome} pointerEvents="none" />
             {isCollapsed ? (
               <Pressable style={styles.collapsedDock} onPress={expandSheet}>
                 <View style={styles.collapsedIconWrap}>
@@ -475,132 +320,50 @@ function App() {
                 <View style={styles.handleArea} {...panResponder.panHandlers}>
                   <View style={styles.handle} />
                 </View>
-                <ScrollView contentContainerStyle={styles.sheetContent} showsVerticalScrollIndicator={false}>
-                  <View style={styles.heroRow}>
-                    <View style={styles.logoMark}>
-                      <SvgXml xml={YAM_ICON_SVG} width={42} height={42} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.kicker}>YAM MOBILE</Text>
-                      <Text style={styles.heroTitle}>Jam Overlay</Text>
-                      <Text style={styles.heroCopy}>
-                        배경은 실제 YouTube Music, 아래는 방/큐/재생 제어 오버레이입니다.
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.badgeRow}>
-                    <View style={styles.badge}>
-                      <Text style={styles.badgeText}>{room.playback.playing ? '재생 중' : '일시정지'}</Text>
-                    </View>
-                    <View style={styles.badgeAlt}>
-                      <Text style={styles.badgeTextAlt}>드래그 가능</Text>
-                    </View>
-                    <View style={styles.badgeAlt}>
-                      <Text style={styles.badgeTextAlt}>{remainingLabel}</Text>
-                    </View>
-                  </View>
-
-                  <Card title="방 연결">
-                    <Field label="닉네임">
-                      <TextInput value={nickname} onChangeText={setNickname} placeholder="닉네임" placeholderTextColor="#64748b" style={styles.input} />
-                    </Field>
-                    <Field label="방 ID">
-                      <TextInput value={roomIdDraft} onChangeText={setRoomIdDraft} placeholder="public-room" placeholderTextColor="#64748b" style={styles.input} />
-                    </Field>
-                    <Field label="방 이름">
-                      <TextInput value={roomNameDraft} onChangeText={setRoomNameDraft} placeholder="YouTube Music Jam" placeholderTextColor="#64748b" style={styles.input} />
-                    </Field>
-                    <View style={styles.roleRow}>
-                      <ToggleButton active={role === 'HOST'} label="Host" onPress={() => setRole('HOST')} />
-                      <ToggleButton active={role === 'PARTICIPANT'} label="Participant" onPress={() => setRole('PARTICIPANT')} />
-                    </View>
-                    <View style={styles.actionRow}>
-                      <PrimaryButton label="방 입장" onPress={joinRoom} />
-                      <SecondaryButton label="트랙 추가" onPress={addTrack} />
-                    </View>
-                  </Card>
-
-                  <Card title="룸 상태">
+                <ScrollView contentContainerStyle={[styles.sheetContent, isWidePanel && styles.sheetContentWide]} showsVerticalScrollIndicator={false}>
+                  <Card title="방 정보">
                     <StatGrid
                       items={[
                         { label: 'Room', value: room.roomId },
-                        { label: 'Host', value: room.hostId === currentUserId ? '나' : room.hostId },
-                        { label: 'Online', value: `${onlineCount}명` },
-                        { label: 'Version', value: String(room.version) },
+                        { label: '방장', value: room.hostId === currentUserId ? '나' : room.hostId },
                       ]}
                     />
-                    <View style={styles.detailBlock}>
-                      <Text style={styles.detailLabel}>현재 곡</Text>
-                      <Text style={styles.trackTitle}>{room.currentTrack?.title || '대기 중'}</Text>
-                      <Text style={styles.trackMeta}>
-                        {room.currentTrack ? `${room.currentTrack.artist} · ${remainingLabel}` : '유튜브 뮤직 화면 위에서 큐가 관리됩니다'}
-                      </Text>
+                    <View style={styles.compactFieldGroup}>
+                      <Text style={styles.fieldLabel}>방 ID</Text>
+                      <TextInput value={roomIdDraft} onChangeText={setRoomIdDraft} placeholder="public-room" placeholderTextColor="#64748b" style={styles.input} />
+                    </View>
+                    <View style={styles.actionRow}>
+                      <PrimaryButton label="방 입장" onPress={joinRoom} />
+                    </View>
+                    <View style={styles.compactFieldGroup}>
+                      <Text style={styles.fieldLabel}>방 이름</Text>
+                      <TextInput
+                        value={roomNameDraft}
+                        onChangeText={updateRoomName}
+                        editable={isCurrentUserHost}
+                        placeholder="YouTube Music Jam"
+                        placeholderTextColor="#64748b"
+                        style={[styles.input, !isCurrentUserHost && styles.inputReadonly]}
+                      />
                     </View>
                   </Card>
 
-                  <Card title="재생 제어">
-                    <View style={styles.actionRowWrap}>
-                      <PrimaryButton label="Prev" onPress={goPrev} />
-                      <PrimaryButton label={room.playback.playing ? 'Pause' : 'Play'} onPress={togglePlay} />
-                      <PrimaryButton label="Next" onPress={goNext} />
-                    </View>
-                    <View style={styles.seekRow}>
-                      <SecondaryButton label="-15s" onPress={() => seekBy(-15)} />
-                      <SecondaryButton label="+15s" onPress={() => seekBy(15)} />
-                    </View>
-                  </Card>
-
-                  <Card title={`참가자 · ${room.participants.length}`}>
+                  <Card title="참가자">
                     <View style={styles.participantList}>
-                      {room.participants.map((participant) => (
+                      {connectedParticipants.map((participant) => (
                         <View key={participant.userId} style={styles.participantChip}>
-                          <View style={[styles.participantDot, participant.connected ? styles.participantDotOn : styles.participantDotOff]} />
+                          <View style={styles.participantDot} />
                           <View style={{ flex: 1 }}>
                             <Text style={styles.participantName}>
-                              {participant.name} {participant.userId === room.hostId ? '(Host)' : ''}
+                              {participant.name} {participant.userId === room.hostId ? '(방장)' : ''}
                             </Text>
                             <Text style={styles.participantMeta}>
-                              {participant.role === 'HOST' ? '방장' : '참가자'} · {participant.connected ? '온라인' : '오프라인'}
+                              {participant.role === 'HOST' ? '방장' : '참가자'}
                             </Text>
                           </View>
                         </View>
                       ))}
                     </View>
-                  </Card>
-
-                  <Card title={`Queue · ${room.queue.length}`}>
-                    {room.queue.length === 0 ? (
-                      <EmptyState text="다음 곡이 없습니다. 트랙 추가 버튼으로 큐를 채워보세요." />
-                    ) : (
-                      <FlatList
-                        data={room.queue}
-                        keyExtractor={(item) => item.trackId}
-                        scrollEnabled={false}
-                        renderItem={({ item, index }) => (
-                          <View style={styles.queueItem}>
-                            <View style={styles.thumb}>
-                              <Text style={styles.thumbText}>{item.thumbnail}</Text>
-                            </View>
-                            <View style={{ flex: 1 }}>
-                              <Text style={styles.queueTitle}>
-                                {index + 1}. {item.title}
-                              </Text>
-                              <Text style={styles.queueMeta}>
-                                {item.artist} · {formatTime(item.durationSec)}
-                              </Text>
-                            </View>
-                            {role === 'HOST' ? (
-                              <View style={styles.queueControls}>
-                                <TinyButton label="↑" onPress={() => moveTrack(index, -1)} />
-                                <TinyButton label="↓" onPress={() => moveTrack(index, 1)} />
-                                <TinyButton label="삭제" onPress={() => removeTrack(item.trackId)} />
-                              </View>
-                            ) : null}
-                          </View>
-                        )}
-                      />
-                    )}
                   </Card>
                 </ScrollView>
               </>
@@ -621,15 +384,6 @@ function Card(props: { title: string; children: React.ReactNode }) {
   );
 }
 
-function Field(props: { label: string; children: React.ReactNode }) {
-  return (
-    <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{props.label}</Text>
-      {props.children}
-    </View>
-  );
-}
-
 function StatGrid(props: { items: Array<{ label: string; value: string }> }) {
   return (
     <View style={styles.statGrid}>
@@ -645,53 +399,12 @@ function StatGrid(props: { items: Array<{ label: string; value: string }> }) {
   );
 }
 
-function ToggleButton(props: { label: string; active: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      onPress={props.onPress}
-      style={({ pressed }) => [styles.toggleButton, props.active && styles.toggleButtonActive, pressed && styles.pressed]}
-    >
-      <Text style={[styles.toggleButtonText, props.active && styles.toggleButtonTextActive]}>{props.label}</Text>
-    </Pressable>
-  );
-}
-
 function PrimaryButton(props: { label: string; onPress: () => void }) {
   return (
     <Pressable onPress={props.onPress} style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}>
       <Text style={styles.primaryButtonText}>{props.label}</Text>
     </Pressable>
   );
-}
-
-function SecondaryButton(props: { label: string; onPress: () => void }) {
-  return (
-    <Pressable onPress={props.onPress} style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
-      <Text style={styles.secondaryButtonText}>{props.label}</Text>
-    </Pressable>
-  );
-}
-
-function TinyButton(props: { label: string; onPress: () => void }) {
-  return (
-    <Pressable onPress={props.onPress} style={({ pressed }) => [styles.tinyButton, pressed && styles.pressed]}>
-      <Text style={styles.tinyButtonText}>{props.label}</Text>
-    </Pressable>
-  );
-}
-
-function EmptyState(props: { text: string }) {
-  return (
-    <View style={styles.emptyState}>
-      <Text style={styles.emptyStateText}>{props.text}</Text>
-    </View>
-  );
-}
-
-function formatTime(seconds: number) {
-  const minutes = Math.floor(seconds / 60);
-  const rest = Math.max(0, seconds % 60);
-  return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
 }
 
 function normalizeId(source: string) {
@@ -742,40 +455,64 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   topPill: {
-    backgroundColor: 'rgba(15, 23, 42, 0.72)',
-    borderColor: 'rgba(148, 163, 184, 0.22)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(9, 14, 27, 0.52)',
+    borderColor: GLASS_STROKE,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
     borderRadius: 999,
+    shadowColor: YAM_RED,
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    ...WEB_GLASS_BLUR,
   },
   topPillText: {
     color: '#e2e8f0',
     fontSize: 12,
     fontWeight: '700',
   },
+  liveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: '#22c55e',
+  },
   bottomSheet: {
     position: 'absolute',
     left: 12,
     right: 12,
     bottom: 12,
-    borderRadius: 28,
-    backgroundColor: 'rgba(2, 6, 23, 0.82)',
+    borderRadius: 24,
+    backgroundColor: GLASS_BG,
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.18)',
+    borderColor: GLASS_STROKE,
     overflow: 'hidden',
     shadowColor: '#000',
-    shadowOpacity: 0.35,
-    shadowRadius: 22,
-    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.46,
+    shadowRadius: 34,
+    shadowOffset: { width: 0, height: 18 },
+    ...WEB_GLASS_BLUR,
+  },
+  sheetChrome: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 96,
+    backgroundColor: 'rgba(255, 255, 255, 0.055)',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
   },
   handleArea: {
-    paddingTop: 14,
-    paddingBottom: 14,
+    paddingTop: 11,
+    paddingBottom: 11,
     alignItems: 'center',
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    backgroundColor: 'rgba(255, 255, 255, 0.035)',
     userSelect: 'none',
-    WebkitUserSelect: 'none',
   },
   handle: {
     alignSelf: 'center',
@@ -793,174 +530,73 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: 26,
-    backgroundColor: YAM_BG,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: GLASS_STROKE_SOFT,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sheetContent: {
-    padding: 14,
-    gap: 12,
+    padding: 12,
+    gap: 8,
     paddingBottom: 20,
   },
-  heroRow: {
-    flexDirection: 'row',
-    gap: 12,
-    alignItems: 'center',
-  },
-  logoMark: {
-    width: 52,
-    height: 52,
-    borderRadius: 16,
-    backgroundColor: YAM_BG,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoMarkText: {
-    color: '#fff7ed',
-    fontSize: 24,
-    fontWeight: '900',
-  },
-  kicker: {
-    color: '#94a3b8',
-    fontSize: 11,
-    letterSpacing: 2,
-    marginBottom: 4,
-    fontWeight: '800',
-  },
-  heroTitle: {
-    color: '#f8fafc',
-    fontSize: 24,
-    fontWeight: '900',
-  },
-  heroCopy: {
-    color: '#cbd5e1',
-    lineHeight: 20,
-    fontSize: 13,
-    marginTop: 4,
-  },
-  badgeRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  badge: {
-    backgroundColor: 'rgba(34, 197, 94, 0.12)',
-    borderColor: 'rgba(34, 197, 94, 0.35)',
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  badgeAlt: {
-    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-    borderColor: 'rgba(148, 163, 184, 0.22)',
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  badgeText: {
-    color: '#dcfce7',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  badgeTextAlt: {
-    color: '#e2e8f0',
-    fontSize: 12,
-    fontWeight: '800',
+  sheetContentWide: {
+    width: '100%',
+    maxWidth: 860,
+    alignSelf: 'center',
   },
   card: {
-    backgroundColor: 'rgba(9, 17, 31, 0.94)',
-    borderColor: 'rgba(148, 163, 184, 0.14)',
+    backgroundColor: GLASS_PANEL,
+    borderColor: GLASS_STROKE_SOFT,
     borderWidth: 1,
-    borderRadius: 24,
-    padding: 14,
-    gap: 12,
+    borderRadius: 12,
+    padding: 10,
+    gap: 8,
   },
   cardTitle: {
     color: '#f8fafc',
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '900',
   },
-  field: {
+  compactFieldGroup: {
     gap: 8,
   },
   fieldLabel: {
     color: '#94a3b8',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
   },
   input: {
-    backgroundColor: '#0f172a',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     color: '#f8fafc',
-    borderRadius: 16,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.18)',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 15,
+    borderColor: GLASS_STROKE_SOFT,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
   },
-  roleRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  toggleButton: {
-    flex: 1,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.16)',
-    paddingVertical: 12,
-    alignItems: 'center',
-    backgroundColor: '#0f172a',
-  },
-  toggleButtonActive: {
-    borderColor: 'rgba(255, 0, 35, 0.55)',
-    backgroundColor: 'rgba(255, 0, 35, 0.16)',
-  },
-  toggleButtonText: {
+  inputReadonly: {
     color: '#cbd5e1',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  toggleButtonTextActive: {
-    color: '#fff7ed',
+    opacity: 0.76,
   },
   actionRow: {
     flexDirection: 'row',
-    gap: 10,
-  },
-  actionRowWrap: {
-    flexDirection: 'row',
-    gap: 10,
-    flexWrap: 'wrap',
+    gap: 8,
   },
   primaryButton: {
     flex: 1,
     minWidth: 96,
     backgroundColor: YAM_RED,
-    borderRadius: 16,
-    paddingVertical: 12,
+    borderRadius: 10,
+    paddingVertical: 11,
     alignItems: 'center',
   },
   primaryButtonText: {
     color: '#fff7ed',
     fontWeight: '900',
-    fontSize: 14,
-  },
-  secondaryButton: {
-    flex: 1,
-    minWidth: 96,
-    backgroundColor: '#0f172a',
-    borderColor: 'rgba(148, 163, 184, 0.2)',
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  secondaryButtonText: {
-    color: '#e2e8f0',
-    fontWeight: '800',
-    fontSize: 14,
+    fontSize: 13,
   },
   pressed: {
     opacity: 0.78,
@@ -969,151 +605,56 @@ const styles = StyleSheet.create({
   statGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: 8,
   },
   statCard: {
     flexBasis: '48%',
     flexGrow: 1,
-    backgroundColor: '#0f172a',
-    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.16)',
-    padding: 12,
-    gap: 6,
+    borderColor: GLASS_STROKE_SOFT,
+    padding: 10,
+    gap: 4,
   },
   statLabel: {
     color: '#94a3b8',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
   },
   statValue: {
     color: '#f8fafc',
-    fontSize: 14,
-    fontWeight: '900',
-  },
-  detailBlock: {
-    padding: 14,
-    borderRadius: 18,
-    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-    borderColor: 'rgba(148, 163, 184, 0.1)',
-    borderWidth: 1,
-    gap: 6,
-  },
-  detailLabel: {
-    color: '#94a3b8',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  trackTitle: {
-    color: '#fff7ed',
-    fontSize: 18,
-    fontWeight: '900',
-  },
-  trackMeta: {
-    color: '#cbd5e1',
     fontSize: 13,
-    lineHeight: 19,
+    fontWeight: '900',
   },
   participantList: {
-    gap: 10,
+    gap: 8,
   },
   participantChip: {
     flexDirection: 'row',
     gap: 10,
     alignItems: 'center',
-    backgroundColor: '#0f172a',
-    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.16)',
-    padding: 12,
+    borderColor: GLASS_STROKE_SOFT,
+    padding: 10,
   },
   participantDot: {
-    width: 10,
-    height: 10,
+    width: 8,
+    height: 8,
     borderRadius: 999,
-  },
-  participantDotOn: {
     backgroundColor: '#22c55e',
-  },
-  participantDotOff: {
-    backgroundColor: '#64748b',
   },
   participantName: {
     color: '#f8fafc',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
   },
   participantMeta: {
     color: '#94a3b8',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  seekRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  queueItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#0f172a',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.16)',
-    padding: 12,
-    marginBottom: 10,
-  },
-  thumb: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: '#1d4ed8',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  thumbText: {
-    color: '#eff6ff',
-    fontWeight: '900',
-    fontSize: 13,
-  },
-  queueTitle: {
-    color: '#f8fafc',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  queueMeta: {
-    color: '#94a3b8',
-    fontSize: 12,
-    marginTop: 4,
-  },
-  queueControls: {
-    gap: 6,
-  },
-  tinyButton: {
-    backgroundColor: '#111827',
-    borderColor: 'rgba(148, 163, 184, 0.16)',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    alignItems: 'center',
-  },
-  tinyButtonText: {
-    color: '#e2e8f0',
     fontSize: 11,
-    fontWeight: '800',
-  },
-  emptyState: {
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.16)',
-    backgroundColor: '#0f172a',
-    padding: 16,
-  },
-  emptyStateText: {
-    color: '#cbd5e1',
-    fontSize: 13,
-    lineHeight: 20,
+    marginTop: 2,
   },
 });
 
